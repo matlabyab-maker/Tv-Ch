@@ -99,10 +99,6 @@ class MainActivity : AppCompatActivity() {
         }
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
             setPadding(dp(8), dp(8), dp(8), dp(12))
             setBackgroundColor(0xFF101820.toInt())
         }
