@@ -63,3 +63,19 @@ A successful Android build and on-device recording test are still required to co
 - Removed the zero-height weighted content container that could collapse when measured inside a scrolling parent.
 - Used bounded player, web page, and channel-list heights so the outer screen can scroll instead of hiding controls below the viewport.
 - This source update has not yet been confirmed by a Gradle build or on-device test.
+
+## Landscape and video-frame update (2026-12-28)
+- The main page remains vertically scrollable in landscape, including while Web TV is open.
+- The WebView and direct video player now use a width-based 16:9 viewing frame instead of short fixed heights.
+- WebView touch gestures are handed to the outer page scroller when the web page itself reaches its vertical scroll boundary.
+- HTML5 website video fullscreen requests are displayed in an immersive full-screen view; Back exits fullscreen before navigating back.
+- Direct playback keeps the full source image visible inside the 16:9 frame (FIT mode, without cropping).
+- Build/device playback validation has not yet been run in this environment.
+
+
+## Landscape full-width player update (2026-12-28)
+- Direct video frame is sized from the available landscape display width at 16:9 and uses FIT to avoid cropping.
+- Web TV pages receive a device-width viewport and responsive CSS for video/iframe/player containers so embedded players can expand to the available WebView width.
+- WebView vertical gestures stay with the website while it can scroll, then pass to the app's outer ScrollView at the website's top/bottom edge.
+- Cross-origin iframe internals and provider-imposed player limits cannot be overridden by the host app.
+- Build and on-device playback verification are still required.

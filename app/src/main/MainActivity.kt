@@ -11,7 +11,9 @@ import android.os.Process
 import android.media.projection.MediaProjectionManager
 import android.content.pm.PackageManager
 import android.Manifest
+import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -44,6 +46,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private lateinit var webView: WebView
+    private lateinit var rootScroll: ScrollView
+    private var webFullscreenView: View? = null
+    private lateinit var tvWebChromeClient: WebChromeClient
+    private var webFullscreenCallback: WebChromeClient.CustomViewCallback? = null
+    private var directFullscreenOverlay: FrameLayout? = null
+    private var directFullscreenParent: ViewGroup? = null
+    private var directFullscreenParams: ViewGroup.LayoutParams? = null
+    private var previousSystemUiVisibility: Int = View.SYSTEM_UI_FLAG_VISIBLE
     private lateinit var playlistBox: LinearLayout
     private lateinit var content: LinearLayout
     private lateinit var recordButton: Button
@@ -91,7 +101,7 @@ class MainActivity : AppCompatActivity() {
     private fun buildScreen() {
         // The entire screen is vertically scrollable so controls at the bottom remain
         // reachable on short landscape displays.
-        val rootScroll = ScrollView(this).apply {
+        rootScroll = ScrollView(this).apply {
             isFillViewport = true
             isVerticalScrollBarEnabled = true
             overScrollMode = android.view.View.OVER_SCROLL_IF_CONTENT_SCROLLS
@@ -99,6 +109,10 @@ class MainActivity : AppCompatActivity() {
         }
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
             setPadding(dp(8), dp(8), dp(8), dp(12))
             setBackgroundColor(0xFF101820.toInt())
         }
@@ -164,9 +178,16 @@ class MainActivity : AppCompatActivity() {
             text = "NTV LIVE"
             isAllCaps = false
             setOnClickListener { openNtvLive() }
-        }, LinearLayout.LayoutParams(-1, -2))
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        ntvActions.addView(Button(this).apply {
+            text = "FULL SCREEN"
+            isAllCaps = false
+            setOnClickListener { openFullScreenPlayback() }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
         playerView = PlayerView(this).apply {
             useController = true
+            setBackgroundColor(android.graphics.Color.BLACK)
+            resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
             // A fixed, compact player height avoids zero-height weighted children
             // when the parent is measured inside a ScrollView in landscape.
             layoutParams = LinearLayout.LayoutParams(
@@ -178,6 +199,7 @@ class MainActivity : AppCompatActivity() {
         playlistBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -233,17 +255,175 @@ class MainActivity : AppCompatActivity() {
         showMode("direct")
     }
 
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (webFullscreenView != null) {
+            tvWebChromeClient.onHideCustomView()
+            return
+        }
+        if (directFullscreenOverlay != null) {
+            exitDirectFullscreen()
+            return
+        }
+        if (::webView.isInitialized && activeMode == "web" && webView.canGoBack()) {
+            webView.goBack()
+            return
+        }
+        super.onBackPressed()
+    }
+
+    private fun openFullScreenPlayback() {
+        if (activeMode == "web") {
+            // Ask HTML5 video players on the current page to enter their native
+            // fullscreen mode. The WebChromeClient above displays their custom view
+            // edge-to-edge and restores the page when the user presses Back.
+            webView.evaluateJavascript(
+                """(function(){
+                    try {
+                      var v=document.querySelector('video');
+                      if(v){
+                        if(v.webkitEnterFullscreen){v.webkitEnterFullscreen();}
+                        else if(v.requestFullscreen){v.requestFullscreen();}
+                        else if(v.webkitRequestFullscreen){v.webkitRequestFullscreen();}
+                        return 'requested';
+                      }
+                      var f=document.querySelector('iframe');
+                      if(f && f.requestFullscreen){f.requestFullscreen();return 'requested';}
+                    }catch(e){}
+                    return 'unavailable';
+                })();"""
+            ) { result ->
+                if (result == "\"unavailable\"") {
+                    toast("از دکمه تمام‌صفحه داخل پخش‌کننده سایت استفاده کنید")
+                }
+            }
+            return
+        }
+        if (activeMode != "direct" && activeMode != "radio") {
+            toast("ابتدا یک شبکه را برای پخش انتخاب کنید")
+            return
+        }
+        if (player == null) {
+            toast("ابتدا یک شبکه را پخش کنید")
+            return
+        }
+        enterDirectFullscreen()
+    }
+
+    private fun enterDirectFullscreen() {
+        if (directFullscreenOverlay != null) return
+        val parent = playerView.parent as? ViewGroup ?: return
+        directFullscreenParent = parent
+        directFullscreenParams = playerView.layoutParams
+        parent.removeView(playerView)
+
+        val overlay = FrameLayout(this).apply {
+            setBackgroundColor(android.graphics.Color.BLACK)
+            addView(
+                playerView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.Gravity.CENTER
+                )
+            )
+        }
+        val decor = window.decorView as? FrameLayout ?: return
+        previousSystemUiVisibility = decor.systemUiVisibility
+        directFullscreenOverlay = overlay
+        rootScroll.visibility = View.GONE
+        decor.addView(
+            overlay,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        applyImmersiveSystemUi()
+    }
+
+    private fun applyImmersiveSystemUi() {
+        window.decorView.systemUiVisibility = (
+            View.SYSTEM_UI_FLAG_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+        )
+    }
+
+    private fun exitDirectFullscreen() {
+        val overlay = directFullscreenOverlay ?: return
+        overlay.removeView(playerView)
+        (window.decorView as? FrameLayout)?.removeView(overlay)
+        directFullscreenOverlay = null
+        val parent = directFullscreenParent
+        val params = directFullscreenParams
+        if (parent != null && playerView.parent == null) {
+            if (params != null) parent.addView(playerView, params)
+            else parent.addView(playerView)
+        }
+        directFullscreenParent = null
+        directFullscreenParams = null
+        rootScroll.visibility = View.VISIBLE
+        window.decorView.systemUiVisibility = previousSystemUiVisibility
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && directFullscreenOverlay != null) applyImmersiveSystemUi()
+    }
+
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density + 0.5f).toInt()
 
+    // Keep video surfaces at a true 16:9 size based on the available screen width.
+    // In landscape this may make the page taller than the viewport; the outer ScrollView
+    // then exposes every control instead of clipping the lower part of the screen.
+    private fun videoFrameHeight(): Int {
+        // Calculate directly in physical pixels from the app's available display width.
+        // This avoids density/rounding mistakes that can leave the video looking like
+        // a small centered thumbnail on wide landscape screens.
+        val availableWidthPx = (resources.displayMetrics.widthPixels - dp(16)).coerceAtLeast(dp(240))
+        return (availableWidthPx * 9f / 16f).toInt()
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
-    private fun createWebView(): WebView = WebView(this).apply {
+    private fun createWebView(): WebView = object : WebView(this) {
+        private var lastTouchY = 0f
+        override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    lastTouchY = event.y
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val deltaY = event.y - lastTouchY
+                    if (kotlin.math.abs(deltaY) > 2f) {
+                        val webCanScroll = if (deltaY > 0f) canScrollVertically(-1) else canScrollVertically(1)
+                        // Keep the gesture inside the website while it can scroll;
+                        // hand it to the app's outer ScrollView at the website's top/bottom edge.
+                        parent?.requestDisallowInterceptTouchEvent(webCanScroll)
+                        lastTouchY = event.y
+                    }
+                }
+                android.view.MotionEvent.ACTION_UP,
+                android.view.MotionEvent.ACTION_CANCEL -> parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            return super.onTouchEvent(event)
+        }
+    }.apply {
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
-        settings.mediaPlaybackRequiresUserGesture = false
         settings.loadsImagesAutomatically = true
         settings.allowContentAccess = true
+        // Ask sites to use the real device width rather than a desktop-sized 980px viewport.
+        settings.useWideViewPort = true
+        settings.loadWithOverviewMode = false
+        settings.mediaPlaybackRequiresUserGesture = false
         settings.javaScriptCanOpenWindowsAutomatically = false
         webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -252,14 +432,61 @@ class MainActivity : AppCompatActivity() {
                 // iframe players may still require a user tap or their own playback permission.
                 view?.evaluateJavascript("""(function(){
                     try {
-                      document.querySelectorAll('video,audio').forEach(function(m){m.muted=true;var p=m.play();if(p&&p.catch)p.catch(function(){});});
+                      // Make embedded TV players use the full WebView width while
+                      // preserving their proportions. This targets the page's own
+                      // player elements; cross-origin iframe internals remain controlled
+                      // by the embedded provider.
+                      var vp=document.querySelector('meta[name="viewport"]');
+                      if(!vp){vp=document.createElement('meta');vp.name='viewport';document.head.appendChild(vp);}
+                      vp.content='width=device-width, initial-scale=1.0, maximum-scale=1.0';
+                      var style=document.getElementById('tvch-full-width-player');
+                      if(!style){style=document.createElement('style');style.id='tvch-full-width-player';document.head.appendChild(style);}
+                      style.textContent='html,body{width:100%!important;max-width:100%!important;overflow-x:hidden!important;} video,iframe,embed,object{width:100%!important;max-width:100%!important;} video{height:auto!important;object-fit:contain!important;} iframe{height:auto!important;aspect-ratio:16/9!important;} #player,.player,.video-player,.video-container,.jwplayer,.video-js,.plyr,.flowplayer{width:100%!important;max-width:100vw!important;}';
+                      document.querySelectorAll('video').forEach(function(m){m.style.setProperty('width','100%','important');m.style.setProperty('height','auto','important');m.style.setProperty('object-fit','contain','important');var p=m.play();if(p&&p.catch)p.catch(function(){});});
+                      document.querySelectorAll('iframe').forEach(function(f){f.style.setProperty('max-width','100%','important');f.style.setProperty('width','100%','important');f.style.setProperty('height','auto','important');f.style.setProperty('aspect-ratio','16/9','important');});
                       var selectors=['button[aria-label*=Play]','button[title*=Play]','.vjs-big-play-button','.jw-icon-play','[data-testid*=play]'];
                       for(var s of selectors){var e=document.querySelector(s);if(e){e.click();break;}}
                     } catch(e) {}
                 })();""", null)
             }
         }
-        webChromeClient = WebChromeClient()
+        tvWebChromeClient = object : WebChromeClient() {
+            override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                if (webFullscreenView != null) {
+                    callback.onCustomViewHidden()
+                    return
+                }
+                webFullscreenView = view
+                webFullscreenCallback = callback
+                rootScroll.visibility = View.GONE
+                (window.decorView as? FrameLayout)?.addView(
+                    view,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                )
+                window.decorView.systemUiVisibility = (
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                )
+            }
+
+            override fun onHideCustomView() {
+                val view = webFullscreenView ?: return
+                (window.decorView as? FrameLayout)?.removeView(view)
+                webFullscreenView = null
+                webFullscreenCallback?.onCustomViewHidden()
+                webFullscreenCallback = null
+                window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+                rootScroll.visibility = View.VISIBLE
+            }
+        }
+        webChromeClient = tvWebChromeClient
     }
 
     private fun showMode(mode: String) {
@@ -271,7 +498,8 @@ class MainActivity : AppCompatActivity() {
                     exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
                         .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false).build()
                 }
-                content.addView(playerView, LinearLayout.LayoutParams(-1, dp(if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) 210 else 240)))
+                playerView.resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                content.addView(playerView, LinearLayout.LayoutParams(-1, videoFrameHeight()))
                 status.text = "Direct player: HLS, DASH, RTSP and compatible streams"
             }
             "radio" -> {
@@ -284,11 +512,11 @@ class MainActivity : AppCompatActivity() {
                     setPadding(18, 24, 18, 24)
                 }
                 content.addView(radioInfo, LinearLayout.LayoutParams(-1, dp(105)))
-                content.addView(playerView, LinearLayout.LayoutParams(-1, dp(180)))
+                content.addView(playerView, LinearLayout.LayoutParams(-1, videoFrameHeight()))
                 status.text = "Radio economy mode: audio only, video tracks disabled, audio capped at 48 kbps when available."
             }
             "web" -> {
-                content.addView(webView, LinearLayout.LayoutParams(-1, dp(if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) 360 else 420)))
+                content.addView(webView, LinearLayout.LayoutParams(-1, videoFrameHeight()))
                 status.text = "Web TV: playback depends on the website's player and permissions."
             }
             else -> {
@@ -625,6 +853,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (directFullscreenOverlay != null) exitDirectFullscreen()
+        if (webFullscreenView != null) tvWebChromeClient.onHideCustomView()
         stopNetworkUsageMonitor()
         playerView.player = null
         player?.release()
