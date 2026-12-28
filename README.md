@@ -55,3 +55,11 @@ Direct HLS recording remains available in LIVE mode for supported clear `.m3u8` 
 - Direct HLS recording supports clear playlists and a single master-playlist variant selection. DRM/encrypted HLS is not bypassed; advanced HLS features such as byte-range segments are not guaranteed.
 
 A successful Android build and on-device recording test are still required to confirm device-specific encoder behavior.
+
+
+## Landscape scrolling layout fix
+
+- Wrapped the full screen content in a vertical ScrollView so the lower controls remain reachable on short landscape displays.
+- Removed the zero-height weighted content container that could collapse when measured inside a scrolling parent.
+- Used bounded player, web page, and channel-list heights so the outer screen can scroll instead of hiding controls below the viewport.
+- This source update has not yet been confirmed by a Gradle build or on-device test.

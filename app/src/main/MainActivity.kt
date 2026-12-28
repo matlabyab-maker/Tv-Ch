@@ -89,9 +89,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildScreen() {
+        // The entire screen is vertically scrollable so controls at the bottom remain
+        // reachable on short landscape displays.
+        val rootScroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = true
+            overScrollMode = android.view.View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            setBackgroundColor(0xFF101820.toInt())
+        }
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(12, 12, 12, 12)
+            layoutParams = ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            setPadding(dp(8), dp(8), dp(8), dp(12))
             setBackgroundColor(0xFF101820.toInt())
         }
         val title = TextView(this).apply {
@@ -159,13 +171,21 @@ class MainActivity : AppCompatActivity() {
         }, LinearLayout.LayoutParams(-1, -2))
         playerView = PlayerView(this).apply {
             useController = true
-            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+            // A fixed, compact player height avoids zero-height weighted children
+            // when the parent is measured inside a ScrollView in landscape.
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) 210 else 240)
+            )
         }
         webView = createWebView()
         playlistBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
         }
         catalogPanel = CountryCatalogPanel(this, { results, _ ->
             playlistBox.removeAllViews()
@@ -212,9 +232,13 @@ class MainActivity : AppCompatActivity() {
         page.addView(content)
         page.addView(usageMeter)
         page.addView(status)
-        setContentView(page)
+        rootScroll.addView(page)
+        setContentView(rootScroll)
         showMode("direct")
     }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density + 0.5f).toInt()
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(): WebView = WebView(this).apply {
@@ -251,7 +275,7 @@ class MainActivity : AppCompatActivity() {
                     exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
                         .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false).build()
                 }
-                content.addView(playerView, LinearLayout.LayoutParams(-1, -1))
+                content.addView(playerView, LinearLayout.LayoutParams(-1, dp(if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) 210 else 240)))
                 status.text = "Direct player: HLS, DASH, RTSP and compatible streams"
             }
             "radio" -> {
@@ -263,18 +287,21 @@ class MainActivity : AppCompatActivity() {
                     setTextColor(0xFFFFFFFF.toInt())
                     setPadding(18, 24, 18, 24)
                 }
-                content.addView(radioInfo, LinearLayout.LayoutParams(-1, 0, 1f))
-                content.addView(playerView, LinearLayout.LayoutParams(-1, 0, 1f))
+                content.addView(radioInfo, LinearLayout.LayoutParams(-1, dp(105)))
+                content.addView(playerView, LinearLayout.LayoutParams(-1, dp(180)))
                 status.text = "Radio economy mode: audio only, video tracks disabled, audio capped at 48 kbps when available."
             }
             "web" -> {
-                content.addView(webView, LinearLayout.LayoutParams(-1, -1))
+                content.addView(webView, LinearLayout.LayoutParams(-1, dp(if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) 360 else 420)))
                 status.text = "Web TV: playback depends on the website's player and permissions."
             }
             else -> {
-                val scroll = ScrollView(this)
+                val scroll = ScrollView(this).apply {
+                    isFillViewport = false
+                    isNestedScrollingEnabled = true
+                }
                 scroll.addView(playlistBox)
-                content.addView(scroll, LinearLayout.LayoutParams(-1, -1))
+                content.addView(scroll, LinearLayout.LayoutParams(-1, dp(300)))
                 status.text = "Channels: open an M3U or M3U8 playlist."
             }
         }
