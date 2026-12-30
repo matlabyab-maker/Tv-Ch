@@ -79,3 +79,8 @@ A successful Android build and on-device recording test are still required to co
 - WebView vertical gestures stay with the website while it can scroll, then pass to the app's outer ScrollView at the website's top/bottom edge.
 - Cross-origin iframe internals and provider-imposed player limits cannot be overridden by the host app.
 - Build and on-device playback verification are still required.
+
+
+## Version 1.1 changes
+- Favorites now show a COPY button for each saved link and a COPY ALL action.
+- Country catalog search results can be exported as a plain-text list using COPY LIST LINKS; Android's save-file picker chooses the destination.

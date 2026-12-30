@@ -16,7 +16,8 @@ import java.util.concurrent.atomic.AtomicInteger
 class CountryCatalogPanel(
     context: Context,
     private val onResults: (List<CatalogChannel>, String) -> Unit,
-    private val onExport: () -> Unit
+    private val onExport: () -> Unit,
+    private val onExportLinks: (List<CatalogChannel>) -> Unit
 ) : LinearLayout(context) {
     private val countries = listOf(
         "China" to "cn", "USA" to "us", "Iran" to "ir", "United Kingdom" to "gb",
@@ -36,6 +37,7 @@ class CountryCatalogPanel(
     }
     @Volatile private var currentSearch: Future<*>? = null
     @Volatile private var activeConnection: HttpURLConnection? = null
+    @Volatile private var currentResults: List<CatalogChannel> = emptyList()
 
     init {
         orientation = VERTICAL
@@ -66,6 +68,10 @@ class CountryCatalogPanel(
         row.addView(Button(context).apply {
             text = "EXPORT TXT"; isAllCaps = false
             setOnClickListener { onExport() }
+        }, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(Button(context).apply {
+            text = "COPY LIST LINKS"; isAllCaps = false
+            setOnClickListener { onExportLinks(currentResults) }
         }, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         addView(row)
         status.text = "Public catalog search is ready"
@@ -170,6 +176,7 @@ class CountryCatalogPanel(
 
                 post {
                     if (generation != searchGeneration.get()) return@post
+                    currentResults = result
                     status.text =
                         "${result.size} result(s). Some directory entries may need a playable stream URL."
                     onResults(result, message)

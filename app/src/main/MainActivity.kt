@@ -2,6 +2,8 @@ package com.tvb.player
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -61,6 +63,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var catalogPanel: CountryCatalogPanel
     private var recordingQuality = "Auto"
     private var activeMode = "direct"
+    private var lastCatalogResults: List<CatalogChannel> = emptyList()
     private var currentStreamUrl: String? = null
     private var isRecording = false
     private var isScreenRecording = false
@@ -83,6 +86,7 @@ class MainActivity : AppCompatActivity() {
     private val ntvLiveUrl = "https://news.ntv.co.jp/live"
 
     private var pendingBackupText = ""
+    private var pendingListLinksText = ""
     private val openPlaylist = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) loadPlaylist(uri)
     }
@@ -91,6 +95,12 @@ class MainActivity : AppCompatActivity() {
             contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(pendingBackupText) }
             toast("Tv Ch TXT backup saved")
         }.onFailure { toast("Backup error: ${it.message}") }
+    }
+    private val createListLinksFile = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) runCatching {
+            contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(pendingListLinksText) }
+            toast("List links saved")
+        }.onFailure { toast("List links error: ${it.message}") }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -206,6 +216,7 @@ class MainActivity : AppCompatActivity() {
             )
         }
         catalogPanel = CountryCatalogPanel(this, { results, _ ->
+            lastCatalogResults = results
             playlistBox.removeAllViews()
             val saved = getSharedPreferences("tvch_catalog", MODE_PRIVATE).getStringSet("entries", emptySet())?.toMutableSet() ?: mutableSetOf()
             results.forEach { channel ->
@@ -226,7 +237,7 @@ class MainActivity : AppCompatActivity() {
             getSharedPreferences("tvch_catalog", MODE_PRIVATE).edit().putStringSet("entries", saved).apply()
             showMode("list")
             status.text = "${results.size} catalog results loaded"
-        }, { exportTextData() })
+        }, { exportTextData() }, { channels -> saveCatalogListLinks(channels) })
         usageMeter = TextView(this).apply {
             text = "مصرف اینترنت در هر دقیقه: در انتظار پخش"
             textSize = 11f
@@ -738,29 +749,85 @@ class MainActivity : AppCompatActivity() {
             toast("No bookmarks saved")
             return
         }
-        AlertDialog.Builder(this)
-            .setTitle("BOOKMARKS")
-            .setItems(saved.toTypedArray()) { _, which ->
-                val selected = saved[which]
-                urlInput.setText(selected)
-                val scheme = Uri.parse(selected).scheme?.lowercase()
-                if (scheme == "http" || scheme == "https") {
-                    val path = Uri.parse(selected).lastPathSegment.orEmpty().lowercase()
-                    if (path.endsWith(".m3u8") || path.endsWith(".mpd") || path.endsWith(".ism")) {
-                        showMode("direct"); playStream(selected)
+
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+        }
+        val scroll = ScrollView(this).apply {
+            addView(list)
+            isFillViewport = false
+        }
+        saved.forEachIndexed { index, address ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(dp(4), dp(3), dp(4), dp(3))
+            }
+            val openButton = Button(this).apply {
+                text = address
+                isAllCaps = false
+                textSize = 12f
+                setOnClickListener {
+                    urlInput.setText(address)
+                    val scheme = Uri.parse(address).scheme?.lowercase()
+                    if (scheme == "http" || scheme == "https") {
+                        val path = Uri.parse(address).lastPathSegment.orEmpty().lowercase()
+                        if (path.endsWith(".m3u8") || path.endsWith(".mpd") || path.endsWith(".ism")) {
+                            showMode("direct"); playStream(address)
+                        } else {
+                            showMode("web"); webView.loadUrl(address)
+                        }
                     } else {
-                        showMode("web"); webView.loadUrl(selected)
+                        showMode("direct"); playStream(address)
                     }
-                } else {
-                    showMode("direct"); playStream(selected)
+                    bookmarkDialog?.dismiss()
                 }
             }
+            row.addView(openButton, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(Button(this).apply {
+                text = "COPY"
+                isAllCaps = false
+                setOnClickListener { copyTextToClipboard(address, "Favorite link copied") }
+            }, LinearLayout.LayoutParams(dp(82), -2))
+            list.addView(row)
+        }
+        bookmarkDialog = AlertDialog.Builder(this)
+            .setTitle("FAVORITES")
+            .setView(scroll)
+            .setPositiveButton("COPY ALL", null)
             .setNeutralButton("REMOVE ALL") { _, _ ->
                 prefs.edit().remove("items").apply()
                 toast("Bookmarks cleared")
             }
             .setNegativeButton("CLOSE", null)
-            .show()
+            .create()
+        bookmarkDialog?.setOnShowListener {
+            bookmarkDialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
+                copyTextToClipboard(saved.joinToString("\n"), "All favorite links copied")
+            }
+        }
+        bookmarkDialog?.show()
+    }
+
+    private var bookmarkDialog: AlertDialog? = null
+
+    private fun copyTextToClipboard(text: String, message: String) {
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Tv Ch links", text))
+        toast(message)
+    }
+
+    private fun saveCatalogListLinks(channels: List<CatalogChannel> = lastCatalogResults) {
+        val links = channels.map { it.url.trim() }
+            .filter { it.startsWith("http://", true) || it.startsWith("https://", true) || it.startsWith("rtsp://", true) }
+            .distinct()
+        if (links.isEmpty()) {
+            toast("No search result links to save")
+            return
+        }
+        pendingListLinksText = links.joinToString(separator = "\n", postfix = "\n")
+        createListLinksFile.launch("Tv Ch list links.txt")
     }
 
     private fun chooseRecordingQuality(button: Button) {
